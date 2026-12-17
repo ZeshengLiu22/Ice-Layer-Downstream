@@ -1,0 +1,27 @@
+# Python and local configuration
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Datasets, training outputs and checkpoints
+/[Cc]onverted/
+/result/
+/results/
+/Experiment/
+*.dill
+*.npy
+*.npz
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.log
+*.OU
+*.ER
