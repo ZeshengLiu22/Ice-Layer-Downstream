@@ -42,7 +42,7 @@ qsub -v "CKPT=$CKPT" pbs-script/finetune/train_STGRIT_seed42_lr0.01_finetune.pbs
 bash shell-script/finetune/train_STGRIT_seed42_lr0.01_finetune.sh "$CKPT"
 ```
 
-基准脚本检查权重文件名，并在标准 `Pretrain-...` 目录下核对模型、seed 和预训练 LR。其他实验仍可通过 Python 入口的 `--ckpt` 参数指定其他权重文件。原有的 `shell-script/train.sh` 启动 Ablation1、seed 42 的 Pretrain。
+基准脚本检查权重文件名，并在标准 `Pretrain-...` 目录下核对模型、seed 和预训练 LR。其他实验仍可通过 Python 入口的 `--ckpt` 参数指定其他权重文件。
 
 ## 核对与评估
 
