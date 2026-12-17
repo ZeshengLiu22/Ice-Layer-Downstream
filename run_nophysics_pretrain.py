@@ -27,7 +27,8 @@ def parse_args() -> argparse.Namespace:
     '''
 
     parser = argparse.ArgumentParser(description='Internal Ice Layer')   
-    parser.add_argument('--model', type=str, default='GCN', help='Model Name')
+    parser.add_argument('--model', type=str, choices=['Ablation1', 'STGRIT', 'GRIT'], default='Ablation1', help='Model Name')
+    parser.add_argument('--seed', type=int, default=42, help='Random seed for training and the A4 train/validation split')
     parser.add_argument('--batch', type=int, default=1, help='Batch Size')
     parser.add_argument('--epoch', type=int, default=450, help='Epoch')
     parser.add_argument('--adaptive', default="False", help='Use Adaptive')
@@ -48,14 +49,14 @@ def main():
     ###########
     #Set up the parameters
     ###########
-    seed = 1337
+    args_cml = parse_args() # Load CML arguments
+    seed = args_cml.seed
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     seed_everything(seed)
     set_seed(seed)
 
-    args_cml = parse_args() # Load CML arguments
     dataloader_config = DataLoaderConfiguration(use_seedable_sampler=True)
     accelerator = Accelerator(device_placement=True, step_scheduler_with_optimizer= False, dataloader_config = dataloader_config)
     accelerator.print("Args:", args_cml)
@@ -76,63 +77,21 @@ def main():
     # Whether to predict deep-to-shallow (False) or shallow-to-deep (True)
     arg.PREDICT_HISTORIC = False
 
-    # Whether or not to add an adaptive layer to the GCN-LSTM or GraphSAGE-LSTM.
     arg.ADAPTIVE = args_cml.adaptive.lower() == 'true'
 
     # Which model to use.
-    arg.USE_GAT = False
-    arg.USE_SAGE = False
-    arg.USE_Multi1 = False
     arg.USE_Ablation1 = False
-    arg.USE_Ablation2 = False
-    arg.USE_Ablation3 = False
-    arg.USE_Ablation4 = False
-    arg.USE_Ablation5 = False
-    arg.USE_Ablation6 = False
     arg.USE_STGRIT = False
     arg.USE_GRIT = False
 
-    #arg.Model_Name = args_cml.model + "_" + str(args_cml.batch)
-    if args_cml.model == "GAT":
-        arg.USE_GAT = True
-        accelerator.print("USE GAT LSTM")
-
-    elif args_cml.model == "SAGE":
-        arg.USE_SAGE = True
-        accelerator.print("USE SAGE LSTM")
-
-    elif args_cml.model == 'Multi1':
-        arg.USE_Multi1 = True
-        accelerator.print("USE Multi Branch 1")
-
-    elif args_cml.model == 'Ablation1':
+    if args_cml.model == 'Ablation1':
         arg.USE_Ablation1 = True
-        accelerator.print("USE Multi Branch 1 Ablation Study 1")
+        accelerator.print("USE Ablation1 Model")
 
-    elif args_cml.model == 'Ablation2':
-        arg.USE_Ablation2 = True
-        accelerator.print("USE Multi Branch 1 Ablation Study 2")
-
-    elif args_cml.model == 'Ablation3':
-        arg.USE_Ablation3 = True
-        accelerator.print("USE Multi Branch 1 Ablation Study 3")
-
-    elif args_cml.model == 'Ablation4':
-        arg.USE_Ablation4 = True
-        accelerator.print("USE Multi Branch 1 Ablation Study 4")
-
-    elif args_cml.model == 'Ablation5':
-        arg.USE_Ablation5 = True
-        accelerator.print("USE Multi Branch 1 Ablation Study 5")
-
-    elif args_cml.model == 'Ablation6':
-        arg.USE_Ablation6 = True
-        accelerator.print("USE Multi Branch 1 Ablation Study 6")
-    
     elif args_cml.model == 'STGRIT':
         arg.USE_STGRIT = True
         accelerator.print("USE STGRIT Model")
-    
+
     elif args_cml.model == 'GRIT':
         arg.USE_GRIT = True
         accelerator.print("USE GRIT Model")
@@ -158,7 +117,6 @@ def main():
     # 5: Amount of snow pack
     # 6: Snow density
     # 7: Elevation
-    # As an example, an experiment named GAT_TEST_100001 means that snow mass balance and elevation were used but no others.
     #args.RUN_ABLATION_STUDY = args_cml.ablation #False
     #print(args_cml.ablation.lower(), type(args_cml.adaptive.lower()))
     arg.RUN_ABLATION_STUDY = args_cml.ablation.lower() == 'true'
@@ -221,7 +179,7 @@ def main():
                         if arg.FEATURE_ABLATION[j] == "0":
                             gc[i].x[:, 3+j] = 0
 
-        val_ratio, seed = 0.05, 1337
+        val_ratio = 0.05
         n = len(A4_dataset)
         n_val = max(1, int(round(n * val_ratio)))
         g = torch.Generator().manual_seed(seed)
@@ -240,31 +198,12 @@ def main():
         accelerator.print("Val Loader", len(val_dataloader))
 
         #Create Model
-        if arg.USE_GAT:
-            pass
-        elif arg.USE_SAGE:
-            pass
-        elif arg.USE_Multi1:
-            model = IceSheetModel_Multibranch1(arg).to(accelerator.device)
-        elif arg.USE_Ablation1:
+        if arg.USE_Ablation1:
             model = IceSheetModel_Multibranch_ablation1(arg).to(accelerator.device)
-        elif arg.USE_Ablation2:
-            model = IceSheetModel_Multibranch_ablation2(arg).to(accelerator.device)
-        elif arg.USE_Ablation3:
-            model = IceSheetModel_Multibranch_ablation3(arg).to(accelerator.device)
-        elif arg.USE_Ablation4:
-            model = IceSheetModel_Multibranch_ablation4(arg).to(accelerator.device)
-        elif arg.USE_Ablation5:
-            model = IceSheetModel_Multibranch_ablation5(arg).to(accelerator.device)
-        elif arg.USE_Ablation6:
-            model = IceSheetModel_Multibranch_ablation6(arg).to(accelerator.device)
         elif arg.USE_STGRIT:
             model = STGRIT(arg).to(accelerator.device)
         elif arg.USE_GRIT:
             model = GRIT(arg).to(accelerator.device)
-        else:
-            accelerator.print("No Model Selected")
-        
 
         #Create Optimizer
         optimizer = torch.optim.AdamW(model.parameters(), lr=arg.INITIAL_LEARNING_RATE, weight_decay=0.0001)
@@ -304,8 +243,8 @@ def main():
         best_val_loss = 999999
         best_model = None
         best_model_epoch = 0
-        seed_everything(1337)
-        set_seed(1337)
+        seed_everything(seed)
+        set_seed(seed)
 
         for epoch in tqdm(range(arg.epoch), disable=not accelerator.is_local_main_process):
             tr_all_preds = np.zeros(( len(train_dataloader) * arg.NODE_COUNT * arg.BATCH_SIZE, arg.LAYER_PREDICT_COUNT ))
