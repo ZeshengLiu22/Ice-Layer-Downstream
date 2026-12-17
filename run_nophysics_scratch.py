@@ -1,5 +1,6 @@
 import torch
 import argparse
+from datetime import datetime
 from types import SimpleNamespace
 import os
 from utils import split_dataset, load_dill, rmse, rmse_dim, PolyLR, save_model
@@ -12,7 +13,7 @@ import torch.nn.functional as F
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, CosineAnnealingLR, ExponentialLR, StepLR, ReduceLROnPlateau
 
 from accelerate import Accelerator
-from accelerate.utils import set_seed
+from accelerate.utils import set_seed, broadcast_object_list
 from accelerate import DataLoaderConfiguration
 from torch_geometric import seed_everything
 
@@ -26,9 +27,10 @@ def parse_args() -> argparse.Namespace:
     Get Command Line Arguments
     '''
 
-    parser = argparse.ArgumentParser(description='Internal Ice Layer')   
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    parser = argparse.ArgumentParser(description='Internal Ice Layer')
     parser.add_argument('--model', type=str, choices=['Ablation1', 'STGRIT', 'GRIT'], default='Ablation1', help='Model Name')
-    parser.add_argument('--seed', type=int, default=1337, help='Random Seed')
+    parser.add_argument('--seed', type=int, default=42, help='Random Seed')
     parser.add_argument('--batch', type=int, default=1, help='Batch Size')
     parser.add_argument('--epoch', type=int, default=450, help='Epoch')
     parser.add_argument('--adaptive', default="False", help='Use Adaptive')
@@ -37,11 +39,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--interval', type=int, default=75, help='Learning Rate Interval')
     parser.add_argument('--ratio', type=float, default=0.5, help='Learning Rate Ratio')
     parser.add_argument('--featureablation', default='0000000', help="Feature Ablation")
-    parser.add_argument('--folder', default='Experiment', help="Folder Name For Saving")
+    parser.add_argument('--input_dir', type=os.path.abspath,
+                        help='Directory with 5to15_x3_A1 to A3 files (default: ../Converted/train_<seed>)')
+    parser.add_argument('--output_dir', '--folder', type=os.path.abspath,
+                        default=os.path.join(script_dir, 'result'),
+                        help='Parent directory for timestamped runs (default: Downstream/result)')
     parser.add_argument('--scheduler', default='poly', help='Learning Rate Scheduler')
     parser.add_argument('--schedulerargs', type=float, help='Learning Rate Scheduler Argument')
 
     args = parser.parse_args()
+    if args.scheduler == 'poly' and args.schedulerargs is None:
+        args.schedulerargs = 0.5
+    if args.input_dir is None:
+        args.input_dir = os.path.join(os.path.dirname(script_dir), 'Converted', f'train_{args.seed}')
     return args
 
 
@@ -68,8 +78,6 @@ def main():
     arg.REMOVE_ALL_PHYSICAL_PARAMS = True
     arg.NODE_COUNT = 256 # Node counts in our graph
     arg.FEATURE_COUNT = 10 # Latitude, longitude, thickness and 7 physics parameters
-    # The name of the folder to save results to.
-    arg.EXPERIMENT_NAME = args_cml.folder 
     # How many layer thicknesses to predict.
     arg.LAYER_PREDICT_COUNT = 15
     # How many "feature layers" to use.
@@ -108,7 +116,7 @@ def main():
     # By what ratio to multiply the learning rate every DYNAMIC_LEARNING_RATE_INTERVAL epochs.
     arg.DYNAMIC_LEARNING_RATE_RATIO = args_cml.ratio 
     # Whether or not to run a physical parameter ablation study.
-    # In the output experiment name, each feature is shown as either a 1 (included) or 0 (excluded).
+    # Each feature is marked as 1 (included) or 0 (excluded) in --featureablation.
     # The order of the features is as follows:
     # 1: Snow mass balance
     # 2: Average yearly surface temp
@@ -120,8 +128,6 @@ def main():
     #args.RUN_ABLATION_STUDY = args_cml.ablation #False
     #print(args_cml.ablation.lower(), type(args_cml.adaptive.lower()))
     arg.RUN_ABLATION_STUDY = args_cml.ablation.lower() == 'true'
-    # The name of the experiment that generated the desired dataset.
-    #arg.DATASET_EXPERIMENT = arg.EXPERIMENT_NAME
     # Batch Size:
     arg.BATCH_SIZE = args_cml.batch
     # Epoch
@@ -133,16 +139,28 @@ def main():
         accelerator.print("Change Feature Counts")
         arg.FEATURE_COUNT = 3
 
-    if not os.path.exists(arg.EXPERIMENT_NAME + "/"):
-        os.mkdir(arg.EXPERIMENT_NAME + "/")
-
     ############################
     #Step 1: Loading Whole Dataset
     ############################
-    training_dataset = load_dill("./results/200epoch/converted/5to15_x3_A1.dill")
-    val_dataset = load_dill("./results/200epoch/converted/5to15_x3_A2.dill")
-    testing_dataset = load_dill("./results/200epoch/converted/5to15_x3_A3.dill")
+    training_dataset = load_dill(os.path.join(args_cml.input_dir, "5to15_x3_A1.dill"))
+    val_dataset = load_dill(os.path.join(args_cml.input_dir, "5to15_x3_A2.dill"))
+    testing_dataset = load_dill(os.path.join(args_cml.input_dir, "5to15_x3_A3.dill"))
     accelerator.print("Dataset Loaded", len(training_dataset), len(val_dataset), len(testing_dataset))
+
+    # Create one run directory shared by all processes.
+    run_dir = None
+    if accelerator.is_main_process:
+        now = datetime.now()
+        run_name = f"Scratch-{args_cml.model}-seed{seed}-{now:%Y%m%d-%H%M%S}"
+        run_dir = os.path.join(args_cml.output_dir, run_name)
+        try:
+            os.makedirs(run_dir)
+        except FileExistsError:
+            run_dir += f"-{now:%f}"
+            os.makedirs(run_dir)
+    arg.EXPERIMENT_NAME = broadcast_object_list([run_dir])[0]
+    accelerator.print("Output directory:", arg.EXPERIMENT_NAME)
+
     ############################
     #Step 2: Training
     ############################
@@ -233,9 +251,10 @@ def main():
         elif args_cml.scheduler == 'step':
             lr_scheduler = StepLR(optimizer, step_size=int(args_cml.schedulerargs), gamma=0.5) #
         elif args_cml.scheduler == 'plateau':
-            lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=int(args_cml.schedulerargs), verbose=True)
+            lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=int(args_cml.schedulerargs))
         
         model, optimizer, lr_scheduler, train_dataloader = accelerator.prepare(model, optimizer, lr_scheduler, train_dataloader)
+        accelerator.print(f"Model wrapper: {type(model).__name__}, processes: {accelerator.num_processes}, device: {accelerator.device.type}")
 
         #Training Function
         accelerator.print("Everything is Ready! Let's train our model!")
@@ -333,7 +352,8 @@ def main():
                 best_val_loss = total_val_loss
                 best_model = model.state_dict()
                 best_model_epoch = epoch
-                save_model(model, arg, SPLIT, accelerator)
+                if accelerator.is_main_process:
+                    save_model(model, arg, SPLIT, accelerator)
                 accelerator.print("Best model! Val loss = ", best_val_loss)
 
             accelerator.print("Best epoch so far: ", best_model_epoch)
@@ -375,7 +395,7 @@ def main():
         elif arg.USE_GRIT:
             best_model = GRIT(arg).to(accelerator.device)
 
-        best_model.load_state_dict(torch.load(arg.EXPERIMENT_NAME +"/model_" + str(SPLIT) + ".pt"))
+        best_model.load_state_dict(torch.load(arg.EXPERIMENT_NAME + "/model_" + str(SPLIT) + ".pt", map_location="cpu"))
         best_model.eval()
 
         all_preds = np.zeros(( len(test_dataloader) * arg.NODE_COUNT * arg.BATCH_SIZE, arg.LAYER_PREDICT_COUNT ))     
@@ -407,11 +427,12 @@ def main():
 
         accelerator.print("Dim RMSE: ", rmse_dim(np.array(all_preds), np.array(all_reals), 0))
             
-        np.save(arg.EXPERIMENT_NAME + "/preds" + str(SPLIT) + ".npy", all_preds)
-        np.save(arg.EXPERIMENT_NAME + "/reals" + str(SPLIT) + ".npy", all_reals)
-        np.save(arg.EXPERIMENT_NAME + "/lr.npy", LR)
-        np.save(arg.EXPERIMENT_NAME + "/losses" + str(SPLIT) + ".npy", np.array([TRAINING_LOSSES, VALIDATION_LOSSES]))
-        np.save(arg.EXPERIMENT_NAME + "/rmse" + str(SPLIT) + ".npy", np.array([TRAINING_RMSE, VALIDATION_RMSE, TEST_RMSE]))
+        if accelerator.is_main_process:
+            np.save(arg.EXPERIMENT_NAME + "/preds" + str(SPLIT) + ".npy", all_preds)
+            np.save(arg.EXPERIMENT_NAME + "/reals" + str(SPLIT) + ".npy", all_reals)
+            np.save(arg.EXPERIMENT_NAME + "/lr.npy", LR)
+            np.save(arg.EXPERIMENT_NAME + "/losses" + str(SPLIT) + ".npy", np.array([TRAINING_LOSSES, VALIDATION_LOSSES]))
+            np.save(arg.EXPERIMENT_NAME + "/rmse" + str(SPLIT) + ".npy", np.array([TRAINING_RMSE, VALIDATION_RMSE, TEST_RMSE]))
 
 
 if __name__ == "__main__":
