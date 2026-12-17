@@ -1,0 +1,44 @@
+#!/bin/bash -l
+#PBS -N sSTGRIT_42_lr0.0005
+#PBS -A ULHI0006
+#PBS -q casper
+#PBS -l select=1:ncpus=36:ngpus=8:mem=1050gb:gpu_type=v100_8way
+#PBS -l place=excl
+#PBS -l walltime=02:00:00
+#PBS -m be
+#PBS -M zel220@lehigh.edu
+#PBS -j oe
+#PBS -o /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream/result/pbs_logs/
+
+set -eu
+cd -- /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream
+unset PYTHONHOME PYTHONPATH PYTHON_EXEC
+export PATH="/glade/work/zel/conda-envs/casper-ml/bin:$PATH"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+
+mkdir -p result/pbs_logs
+LR=0.0005
+LOG="result/train_STGRIT_seed42_lr${LR}_scratch_$(date +%Y%m%d-%H%M%S).log"
+echo "PBS job $PBS_JOBID training log $LOG"
+
+exec accelerate launch \
+    --multi_gpu \
+    --num_machines 1 \
+    --num_processes 8 \
+    --mixed_precision no \
+    --dynamo_backend no \
+    run_nophysics_scratch.py \
+    --model STGRIT \
+    --seed 42 \
+    --batch 1 \
+    --epoch 450 \
+    --adaptive False \
+    --ablation False \
+    --lr "$LR" \
+    --weight_decay 0.0001 \
+    --scheduler plateau \
+    --schedulerargs 24 \
+    --ratio 0.5 \
+    --featureablation 0000000 \
+    > "$LOG" 2>&1

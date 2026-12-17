@@ -10,7 +10,7 @@
 #PBS -j oe
 #PBS -o /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream/result/pbs_logs/
 
-set -euo pipefail
+set -eu
 cd -- /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream
 unset PYTHONHOME PYTHONPATH PYTHON_EXEC
 export PATH="/glade/work/zel/conda-envs/casper-ml/bin:$PATH"
@@ -21,11 +21,6 @@ mkdir -p result/pbs_logs
 LR=0.01
 LOG="result/train_Ablation1_seed42_lr${LR}_pretrain_$(date +%Y%m%d-%H%M%S).log"
 echo "PBS job $PBS_JOBID training log $LOG"
-python - <<'PYTHON'
-import torch
-if not (torch.cuda.is_available() and torch.cuda.device_count() == 8 and torch.distributed.is_nccl_available()):
-    raise SystemExit("This job requires 8 visible CUDA GPUs and NCCL for DDP.")
-PYTHON
 
 exec accelerate launch \
     --multi_gpu \

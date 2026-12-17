@@ -10,16 +10,7 @@
 #PBS -j oe
 #PBS -o /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream/result/pbs_logs/
 
-set -euo pipefail
-if [[ ${CKPT:-} != /* || "${CKPT##*/}" != model_0_epoch100.pt || ! -f "$CKPT" || ! -r "$CKPT" ]]; then
-    echo "Pass a readable checkpoint using qsub -v CKPT=/full/path/to/model_0_epoch100.pt. Got '${CKPT:-}'." >&2
-    exit 1
-fi
-if [[ "${CKPT%/*}" == */Pretrain-* && "${CKPT%/*}" != */Pretrain-Ablation1-seed2026-lr0.01-* ]]; then
-    echo "Expected a Pretrain-Ablation1-seed2026-lr0.01 checkpoint. Got '$CKPT'." >&2
-    exit 1
-fi
-
+set -eu
 cd -- /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream
 unset PYTHONHOME PYTHONPATH PYTHON_EXEC
 export PATH="/glade/work/zel/conda-envs/casper-ml/bin:$PATH"
@@ -30,11 +21,6 @@ mkdir -p result/pbs_logs
 LR=0.01
 LOG="result/train_Ablation1_seed2026_lr${LR}_finetune_$(date +%Y%m%d-%H%M%S).log"
 echo "PBS job $PBS_JOBID training log $LOG"
-python - <<'PYTHON'
-import torch
-if not (torch.cuda.is_available() and torch.cuda.device_count() == 8 and torch.distributed.is_nccl_available()):
-    raise SystemExit("This job requires 8 visible CUDA GPUs and NCCL for DDP.")
-PYTHON
 
 exec accelerate launch \
     --multi_gpu \
