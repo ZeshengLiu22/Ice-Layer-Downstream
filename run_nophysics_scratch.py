@@ -151,7 +151,7 @@ def main():
     run_dir = None
     if accelerator.is_main_process:
         now = datetime.now()
-        run_name = f"Scratch-{args_cml.model}-seed{seed}-{now:%Y%m%d-%H%M%S}"
+        run_name = f"Scratch-{args_cml.model}-seed{seed}-lr{args_cml.lr}-{now:%Y%m%d-%H%M%S}"
         run_dir = os.path.join(args_cml.output_dir, run_name)
         try:
             os.makedirs(run_dir)

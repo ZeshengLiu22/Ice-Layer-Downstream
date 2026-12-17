@@ -1,0 +1,47 @@
+#!/bin/bash -l
+#PBS -N pGRIT_42_lr0.01
+#PBS -A ULHI0006
+#PBS -q casper
+#PBS -l select=1:ncpus=36:ngpus=8:mem=1050gb:gpu_type=v100_8way
+#PBS -l place=excl
+#PBS -l walltime=06:00:00
+#PBS -m be
+#PBS -M zel220@lehigh.edu
+#PBS -j oe
+#PBS -o /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream/result/pbs_logs/
+
+set -euo pipefail
+cd -- /glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream
+unset PYTHONHOME PYTHONPATH PYTHON_EXEC
+export PATH="/glade/work/zel/conda-envs/casper-ml/bin:$PATH"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+
+mkdir -p result/pbs_logs
+LR=0.01
+LOG="result/train_GRIT_seed42_lr${LR}_pretrain_$(date +%Y%m%d-%H%M%S).log"
+echo "PBS job $PBS_JOBID training log $LOG"
+python - <<'PYTHON'
+import torch
+if not (torch.cuda.is_available() and torch.cuda.device_count() == 8 and torch.distributed.is_nccl_available()):
+    raise SystemExit("This job requires 8 visible CUDA GPUs and NCCL for DDP.")
+PYTHON
+
+exec accelerate launch \
+    --multi_gpu \
+    --num_machines 1 \
+    --num_processes 8 \
+    --mixed_precision no \
+    --dynamo_backend no \
+    run_nophysics_pretrain.py \
+    --model GRIT \
+    --seed 42 \
+    --batch 1 \
+    --epoch 450 \
+    --adaptive False \
+    --ablation False \
+    --lr "$LR" \
+    --scheduler step \
+    --schedulerargs 75 \
+    --featureablation 0000000 \
+    > "$LOG" 2>&1

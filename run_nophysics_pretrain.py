@@ -10,7 +10,7 @@ from model_gt import STGRIT, GRIT
 import numpy as np
 from tqdm import tqdm
 import torch.nn.functional as F
-from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, CosineAnnealingLR, ExponentialLR, StepLR, ReduceLROnPlateau, LinearLR, SequentialLR
+from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, CosineAnnealingLR, ExponentialLR, StepLR, ReduceLROnPlateau
 
 from accelerate import Accelerator
 from accelerate.utils import set_seed, broadcast_object_list
@@ -150,7 +150,7 @@ def main():
     run_dir = None
     if accelerator.is_main_process:
         now = datetime.now()
-        run_name = f"Pretrain-{args_cml.model}-seed{seed}-{now:%Y%m%d-%H%M%S}"
+        run_name = f"Pretrain-{args_cml.model}-seed{seed}-lr{args_cml.lr}-{now:%Y%m%d-%H%M%S}"
         run_dir = os.path.join(args_cml.output_dir, run_name)
         try:
             os.makedirs(run_dir)
@@ -225,24 +225,18 @@ def main():
 
         #Create Optimizer
         optimizer = torch.optim.AdamW(model.parameters(), lr=arg.INITIAL_LEARNING_RATE, weight_decay=0.0001)
-        warmup = LinearLR(optimizer, start_factor=0.1, total_iters=20)
         if args_cml.scheduler == 'poly':
-            scheduler = PolyLR(optimizer, max_iters=arg.epoch, power=args_cml.schedulerargs)
+            lr_scheduler = PolyLR(optimizer, max_iters=arg.epoch, power=args_cml.schedulerargs)
         elif args_cml.scheduler == 'cosine':
-            scheduler = CosineAnnealingLR(optimizer, T_max=430, eta_min=1e-6)
+            lr_scheduler = CosineAnnealingLR(optimizer, T_max=arg.epoch, eta_min=1e-6)
         elif args_cml.scheduler == 'warmup':
-            scheduler = CosineAnnealingWarmRestarts(optimizer, T_0=int(args_cml.schedulerargs), eta_min=1e-6)
+            lr_scheduler = CosineAnnealingWarmRestarts(optimizer, T_0=int(args_cml.schedulerargs), eta_min=1e-6)
         elif args_cml.scheduler == 'exp':
-            scheduler = ExponentialLR(optimizer, gamma=0.99)
+            lr_scheduler = ExponentialLR(optimizer, gamma=0.99)
         elif args_cml.scheduler == 'step':
-            scheduler = StepLR(optimizer, step_size=int(args_cml.schedulerargs), gamma=0.5) #
+            lr_scheduler = StepLR(optimizer, step_size=int(args_cml.schedulerargs), gamma=0.5) #
         elif args_cml.scheduler == 'plateau':
-            scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=int(args_cml.schedulerargs))
-        
-        if args_cml.scheduler == 'cosine':
-            lr_scheduler = SequentialLR(optimizer, schedulers=[warmup, scheduler], milestones=[20])
-        else:
-            lr_scheduler = scheduler
+            lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=int(args_cml.schedulerargs))
 
         model, optimizer, lr_scheduler, train_dataloader = accelerator.prepare(model, optimizer, lr_scheduler, train_dataloader)
         accelerator.print(f"Model wrapper: {type(model).__name__}, processes: {accelerator.num_processes}, device: {accelerator.device.type}")

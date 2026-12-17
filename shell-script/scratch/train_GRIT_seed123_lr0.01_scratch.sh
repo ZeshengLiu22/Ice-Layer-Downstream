@@ -3,9 +3,11 @@
 # Define the path to your conda environment and the directory where your code resides
 CONDA_ENV_NAME=/glade/work/zel/conda-envs/casper-ml
 CODE_DIR=/glade/u/home/zel/scratch/JSTAR-LayerCompletion/Downstream
+LR=0.01
+SESSION_NAME="scratch_GRIT_seed123_lr${LR//./p}"
 
 # Start a new tmux session in detached mode
-tmux new-session -d -s scratch_GRIT_seed2026 "\
+tmux new-session -d -s "$SESSION_NAME" "\
 # Activate the conda environment
 source /glade/u/apps/opt/miniforge/default/etc/profile.d/conda.sh && \
 conda activate $CONDA_ENV_NAME && \
@@ -15,16 +17,16 @@ mkdir -p result && \
 # Run scratch training
 accelerate launch run_nophysics_scratch.py \
     --model GRIT \
-    --seed 2026 \
+    --seed 123 \
     --batch 1 \
     --epoch 450 \
     --adaptive False \
     --ablation False \
-    --lr 0.01 \
+    --lr $LR \
     --scheduler step \
     --schedulerargs 75 \
     --featureablation 0000000 \
-    > result/train_GRIT_seed2026_scratch_$(date +%Y%m%d-%H%M%S).log 2>&1
+    > result/train_GRIT_seed123_lr${LR}_scratch_$(date +%Y%m%d-%H%M%S).log 2>&1
 "
 # Optional: Attach to the tmux session
-tmux attach -t scratch_GRIT_seed2026
+tmux attach -t "$SESSION_NAME"

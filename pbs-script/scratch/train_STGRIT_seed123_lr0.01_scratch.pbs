@@ -1,5 +1,5 @@
 #!/bin/bash -l
-#PBS -N sAblation1_2026
+#PBS -N sSTGRIT_123_lr0.01
 #PBS -A ULHI0006
 #PBS -q casper
 #PBS -l select=1:ncpus=36:ngpus=8:mem=1050gb:gpu_type=v100_8way
@@ -18,7 +18,8 @@ export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 
 mkdir -p result/pbs_logs
-LOG="result/train_Ablation1_seed2026_scratch_$(date +%Y%m%d-%H%M%S).log"
+LR=0.01
+LOG="result/train_STGRIT_seed123_lr${LR}_scratch_$(date +%Y%m%d-%H%M%S).log"
 echo "PBS job $PBS_JOBID training log $LOG"
 python - <<'PYTHON'
 import torch
@@ -33,13 +34,13 @@ exec accelerate launch \
     --mixed_precision no \
     --dynamo_backend no \
     run_nophysics_scratch.py \
-    --model Ablation1 \
-    --seed 2026 \
+    --model STGRIT \
+    --seed 123 \
     --batch 1 \
     --epoch 450 \
     --adaptive False \
     --ablation False \
-    --lr 0.01 \
+    --lr "$LR" \
     --scheduler step \
     --schedulerargs 75 \
     --featureablation 0000000 \
