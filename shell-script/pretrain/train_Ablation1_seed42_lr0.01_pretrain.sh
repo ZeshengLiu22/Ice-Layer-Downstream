@@ -15,7 +15,13 @@ conda activate $CONDA_ENV_NAME && \
 cd $CODE_DIR && \
 mkdir -p result && \
 # Run pretraining
-accelerate launch run_nophysics_pretrain.py \
+accelerate launch \
+    --multi_gpu \
+    --num_machines 1 \
+    --num_processes 8 \
+    --mixed_precision no \
+    --dynamo_backend no \
+    run_nophysics_pretrain.py \
     --model Ablation1 \
     --seed 42 \
     --batch 1 \
@@ -23,8 +29,10 @@ accelerate launch run_nophysics_pretrain.py \
     --adaptive False \
     --ablation False \
     --lr $LR \
+    --weight_decay 0.0001 \
     --scheduler step \
     --schedulerargs 75 \
+    --ratio 0.5 \
     --featureablation 0000000 \
     > result/train_Ablation1_seed42_lr${LR}_pretrain_$(date +%Y%m%d-%H%M%S).log 2>&1
 "

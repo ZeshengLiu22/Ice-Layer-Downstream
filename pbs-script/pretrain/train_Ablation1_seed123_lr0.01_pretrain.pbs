@@ -41,7 +41,9 @@ exec accelerate launch \
     --adaptive False \
     --ablation False \
     --lr "$LR" \
+    --weight_decay 0.0001 \
     --scheduler step \
     --schedulerargs 75 \
+    --ratio 0.5 \
     --featureablation 0000000 \
     > "$LOG" 2>&1

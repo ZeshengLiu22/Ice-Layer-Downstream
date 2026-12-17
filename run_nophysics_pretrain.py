@@ -35,21 +35,27 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--epoch', type=int, default=450, help='Epoch')
     parser.add_argument('--adaptive', default="False", help='Use Adaptive')
     parser.add_argument('--ablation', default="False", help='Ablation')
-    parser.add_argument('--lr', type=float, default=0.01, help='Learning Rate')
-    parser.add_argument('--interval', type=int, default=75, help='Learning Rate Interval')
-    parser.add_argument('--ratio', type=float, default=0.5, help='Learning Rate Ratio')
+    parser.add_argument('--lr', type=float, default=0.01, help='Initial learning rate (default %(default)s)')
+    parser.add_argument('--weight_decay', type=float, default=0.0001, help='Adam weight decay (default %(default)s)')
+    parser.add_argument('--interval', type=int, default=75, help='StepLR interval if --schedulerargs is omitted (default %(default)s epochs)')
+    parser.add_argument('--ratio', type=float, default=0.5, help='StepLR decay factor (default 0.5)')
     parser.add_argument('--featureablation', default='0000000', help="Feature Ablation")
     parser.add_argument('--input_dir', type=os.path.abspath,
                         help='Directory with 5to15_x3_A1.dill and 5to15_x3_A4.dill (default: ../Converted/train_<seed>)')
     parser.add_argument('--output_dir', '--folder', type=os.path.abspath,
                         default=os.path.join(script_dir, 'result'),
                         help='Parent directory for timestamped runs (default: Downstream/result)')
-    parser.add_argument('--scheduler', default='poly', help='Learning Rate Scheduler')
-    parser.add_argument('--schedulerargs', type=float, help='Learning Rate Scheduler Argument')
+    parser.add_argument('--scheduler', choices=['step', 'poly', 'cosine', 'warmup', 'exp', 'plateau'],
+                        default='step', help='Learning rate scheduler (default step)')
+    parser.add_argument('--schedulerargs', type=float, help='Scheduler argument, e.g. the number of epochs between StepLR decays')
 
     args = parser.parse_args()
     if args.scheduler == 'poly' and args.schedulerargs is None:
         args.schedulerargs = 0.5
+    if args.scheduler == 'step' and args.schedulerargs is None:
+        args.schedulerargs = args.interval
+    if args.scheduler == 'step' and (args.schedulerargs < 1 or not float(args.schedulerargs).is_integer()):
+        parser.error('StepLR requires a positive integer interval')
     if args.input_dir is None:
         args.input_dir = os.path.join(os.path.dirname(script_dir), 'Converted', f'train_{args.seed}')
     return args
@@ -224,7 +230,7 @@ def main():
             model = GRIT(arg).to(accelerator.device)
 
         #Create Optimizer
-        optimizer = torch.optim.AdamW(model.parameters(), lr=arg.INITIAL_LEARNING_RATE, weight_decay=0.0001)
+        optimizer = torch.optim.Adam(model.parameters(), lr=arg.INITIAL_LEARNING_RATE, weight_decay=args_cml.weight_decay)
         if args_cml.scheduler == 'poly':
             lr_scheduler = PolyLR(optimizer, max_iters=arg.epoch, power=args_cml.schedulerargs)
         elif args_cml.scheduler == 'cosine':
@@ -234,10 +240,12 @@ def main():
         elif args_cml.scheduler == 'exp':
             lr_scheduler = ExponentialLR(optimizer, gamma=0.99)
         elif args_cml.scheduler == 'step':
-            lr_scheduler = StepLR(optimizer, step_size=int(args_cml.schedulerargs), gamma=0.5) #
+            lr_scheduler = StepLR(optimizer, step_size=int(args_cml.schedulerargs), gamma=args_cml.ratio)
         elif args_cml.scheduler == 'plateau':
             lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=int(args_cml.schedulerargs))
 
+        accelerator.print(f"Optimizer: {type(optimizer).__name__}, initial lr: {optimizer.param_groups[0]['lr']}, "
+                          f"weight decay: {optimizer.param_groups[0]['weight_decay']}")
         model, optimizer, lr_scheduler, train_dataloader = accelerator.prepare(model, optimizer, lr_scheduler, train_dataloader)
         accelerator.print(f"Model wrapper: {type(model).__name__}, processes: {accelerator.num_processes}, device: {accelerator.device.type}")
 

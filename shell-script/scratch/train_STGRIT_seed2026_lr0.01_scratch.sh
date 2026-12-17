@@ -15,7 +15,13 @@ conda activate $CONDA_ENV_NAME && \
 cd $CODE_DIR && \
 mkdir -p result && \
 # Run scratch training
-accelerate launch run_nophysics_scratch.py \
+accelerate launch \
+    --multi_gpu \
+    --num_machines 1 \
+    --num_processes 8 \
+    --mixed_precision no \
+    --dynamo_backend no \
+    run_nophysics_scratch.py \
     --model STGRIT \
     --seed 2026 \
     --batch 1 \
@@ -23,8 +29,10 @@ accelerate launch run_nophysics_scratch.py \
     --adaptive False \
     --ablation False \
     --lr $LR \
+    --weight_decay 0.0001 \
     --scheduler step \
     --schedulerargs 75 \
+    --ratio 0.5 \
     --featureablation 0000000 \
     > result/train_STGRIT_seed2026_lr${LR}_scratch_$(date +%Y%m%d-%H%M%S).log 2>&1
 "
