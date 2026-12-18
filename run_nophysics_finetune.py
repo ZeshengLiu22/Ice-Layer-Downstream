@@ -1,5 +1,6 @@
 import torch
 import argparse
+import random
 from datetime import datetime
 from types import SimpleNamespace
 import os
@@ -16,6 +17,7 @@ from accelerate import Accelerator
 from accelerate.utils import set_seed, broadcast_object_list
 from accelerate import DataLoaderConfiguration
 from torch_geometric import seed_everything
+from torch.utils.data import Subset
 
 '''
 Finetune 
@@ -60,6 +62,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Internal Ice Layer')
     parser.add_argument('--model', type=str, choices=['Ablation1', 'STGRIT', 'GRIT'], default='Ablation1', help='Model Name')
     parser.add_argument('--seed', type=int, default=42, help='Random Seed')
+    parser.add_argument('--ft_ratio', type=float, default=1.0, help='Fraction of fully traced A1 training data to use (default 1.0)')
     parser.add_argument('--batch', type=int, default=1, help='Batch Size')
     parser.add_argument('--epoch', type=int, default=450, help='Epoch')
     parser.add_argument('--adaptive', default="False", help='Use Adaptive')
@@ -81,6 +84,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--schedulerargs', type=float, help='Scheduler argument, e.g. the number of epochs between StepLR decays')
 
     args = parser.parse_args()
+    if not 0.0 < args.ft_ratio <= 1.0:
+        parser.error('--ft_ratio must satisfy 0.0 < ft_ratio <= 1.0')
     if not os.path.isfile(args.ckpt):
         parser.error(f'No checkpoint file found at {args.ckpt}')
     if args.scheduler == 'poly' and args.schedulerargs is None:
@@ -94,6 +99,20 @@ def parse_args() -> argparse.Namespace:
     if args.input_dir is None:
         args.input_dir = os.path.join(os.path.dirname(script_dir), 'Converted', f'train_{args.seed}')
     return args
+
+
+def sample_training_subset(dataset, ratio, seed, dataset_name):
+    if ratio == 1.0:
+        return dataset
+
+    n_total = len(dataset)
+    if n_total == 0:
+        raise ValueError("Training dataset is empty")
+
+    n_selected = max(1, int(round(n_total * ratio)))
+    rng = random.Random(f"{dataset_name}|{seed}|{ratio.hex()}")
+    indices = sorted(rng.sample(range(n_total), n_selected))
+    return Subset(dataset, indices)
 
 
 def main():
@@ -260,6 +279,20 @@ def main():
                     for j in range(len(arg.FEATURE_ABLATION)):
                         if arg.FEATURE_ABLATION[j] == "0":
                             gc[i].x[:, 3+j] = 0
+
+        original_train_size = len(training_dataset)
+
+        training_dataset = sample_training_subset(
+            training_dataset,
+            args_cml.ft_ratio,
+            seed,
+            "A1"
+        )
+
+        accelerator.print(
+            f"FT ratio: {args_cml.ft_ratio}, "
+            f"selected: {len(training_dataset)}/{original_train_size}"
+        )
 
         #Generate Data Loader
         train_dataloader = DataLoader(training_dataset, shuffle=False, batch_size=arg.BATCH_SIZE)
