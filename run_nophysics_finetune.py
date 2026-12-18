@@ -79,6 +79,8 @@ def parse_args() -> argparse.Namespace:
                         help='Parent directory for timestamped runs (default: Downstream/result)')
     parser.add_argument('--ckpt', '--ckpt_path', type=os.path.abspath, required=True, metavar='FILE',
                         help='Path to pretrained weights (baseline uses model_0_epoch100.pt)')
+    parser.add_argument('--ckpt_selection', metavar='EPOCH|Best',
+                        help='Check the pretraining run and include its checkpoint in the run name')
     parser.add_argument('--scheduler', choices=['step', 'none', 'poly', 'cosine', 'warmup', 'exp', 'plateau'],
                         default='step', help='Learning rate scheduler (default step, use none for constant LR)')
     parser.add_argument('--schedulerargs', type=float, help='Scheduler argument, e.g. the number of epochs between StepLR decays')
@@ -98,6 +100,22 @@ def parse_args() -> argparse.Namespace:
             parser.error(f'--scheduler {args.scheduler} requires an integer --schedulerargs >= {minimum}')
     if args.input_dir is None:
         args.input_dir = os.path.join(os.path.dirname(script_dir), 'Converted', f'train_{args.seed}')
+    # Opt in for named checkpoint comparisons. Legacy runs keep their original names.
+    if args.ckpt_selection is not None:
+        choice = args.ckpt_selection
+        if choice.lower() == 'best':
+            args.ckpt_selection = 'Best'
+            expected = 'model_0.pt'
+        elif choice.isdecimal():
+            expected = f'model_0_epoch{choice}.pt'
+        else:
+            parser.error('--ckpt_selection must be a pretraining epoch index or Best')
+        parent, filename = os.path.split(args.ckpt)
+        prefix = f'Pretrain-{args.model}-seed{args.seed}-lr'
+        if not os.path.basename(parent).startswith(prefix) or filename != expected:
+            parser.error(f'Expected {prefix}*/{expected} for this model, seed and checkpoint selection')
+        if os.path.basename(args.input_dir) != f'train_{args.seed}':
+            parser.error(f'Expected the data folder train_{args.seed} for --seed {args.seed}')
     return args
 
 
@@ -211,7 +229,8 @@ def main():
     run_dir = None
     if accelerator.is_main_process:
         now = datetime.now()
-        run_name = f"Finetune-{args_cml.model}-seed{seed}-lr{args_cml.lr}-{now:%Y%m%d-%H%M%S}"
+        ckpt_tag = f"-ckpt{args_cml.ckpt_selection}" if args_cml.ckpt_selection else ""
+        run_name = f"Finetune-{args_cml.model}-seed{seed}-lr{args_cml.lr}{ckpt_tag}-{now:%Y%m%d-%H%M%S}"
         run_dir = os.path.join(args_cml.output_dir, run_name)
         try:
             os.makedirs(run_dir)
